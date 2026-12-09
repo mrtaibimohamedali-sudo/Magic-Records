@@ -212,7 +212,7 @@ def main():
         print("timing sung words...")
         words = music.cached(a.song, f"words{m['start']:.2f}_{m['length']:.2f}", lambda: music.words(a.song, m["start"], m["length"]))
     print(f"analysing {len(files)} clips...")
-    shots = [s for f in files for s in music.cached(f, f"shots2_{a.trim_end}", lambda f=f: shotmod.analyze(f, a.trim_end))]
+    shots = [s for f in files for s in music.cached(f, f"shots3_{a.trim_end}", lambda f=f: shotmod.analyze(f, a.trim_end))]
     if not shots:
         raise SystemExit("no usable shots found")
     segs = plan(m, shots, recipe, words, a.seed)

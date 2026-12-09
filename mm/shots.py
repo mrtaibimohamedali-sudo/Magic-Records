@@ -28,7 +28,7 @@ def analyze(path, trim_end=0.0):
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     dur = n / fps - trim_end
     every = max(1, round(fps * STEP))
-    t, mot, bri, prev, i = [], [], [], None, 0
+    t, mot, bri, flat, prev, i = [], [], [], [], None, 0
     while True:
         ok = cap.grab()
         if not ok or i / fps > dur:
@@ -38,11 +38,12 @@ def analyze(path, trim_end=0.0):
             g = cv2.cvtColor(cv2.resize(f, (96, 54)), cv2.COLOR_BGR2GRAY).astype(np.float32)
             mot.append(0.0 if prev is None else float(np.abs(g - prev).mean()))
             bri.append(float(g.mean()))
+            flat.append(float(g.std()))
             t.append(i / fps)
             prev = g
         i += 1
     cap.release()
-    t, mot, bri = np.array(t), np.array(mot), np.array(bri)
+    t, mot, bri, flat = np.array(t), np.array(mot), np.array(bri), np.array(flat)
 
     cuts = [s[0].get_seconds() for s in detect(path, ContentDetector(threshold=27), show_progress=False)[1:]]
     bounds = [0.0] + [c for c in cuts if c < dur] + [dur]
@@ -53,7 +54,7 @@ def analyze(path, trim_end=0.0):
         w = (t >= a2) & (t < b2)
         if b2 - a2 < 0.35 or not w.any():
             continue
-        if bri[w].mean() < 18:  # black / end card
+        if bri[w].min() < 30 or bri[w].mean() > 225 or flat[w].min() < 9:  # too dark, blank white or empty frame
             continue
         m = mot[w].copy()
         m[0] = m[1] if len(m) > 1 else m[0]  # first sample has no previous frame
