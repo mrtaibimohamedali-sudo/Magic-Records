@@ -6,3 +6,4 @@ out/
 *.m4a
 *.json
 __pycache__/
+!edits/picks/*.json

@@ -118,6 +118,9 @@ def cast(segs, pool, picks=None):
     rest = [best(np.ones(len(pool), bool), mot_n + 0.4 * sat_n) for _ in range(max(len(main) - 1, 0))]
     m_auto = drop_shot + sorted(rest, key=lambda p: (p["src"], p["start"]))
     picks = picks or {}
+    for k, segs_k in (("build", build), ("main", main)):
+        if k in picks and len(picks[k]) != len(segs_k):
+            print(f"WARNING: picks[{k!r}] has {len(picks[k])} shots, the song needs {len(segs_k)} (rest auto-filled)")
     b_pick = [moment_at(raw, t) for t in picks.get("build", [])]
     m_pick = [moment_at(raw, t) for t in picks.get("main", [])]
     for s, p in zip(build, b_pick + b_auto[len(b_pick):]):
@@ -227,10 +230,14 @@ class Look:
         h, s, v = cv2.split(hsv)
         dh = np.minimum(np.abs(h.astype(np.int16) - self.hue), 180 - np.abs(h.astype(np.int16) - self.hue))
         acc = (dh < 14) & (s > 50)
-        if mode == "build":  # monochrome world, only the accent colour survives
+        skin = 4 <= self.hue <= 28  # gold/orange accent = skin tone: selective colour would paint faces
+        boost = 9 if skin else 12  # accent saturation x boost/8
+        if mode == "build" and skin:  # clean black-and-white build-up
+            s = s // 7
+        elif mode == "build":  # monochrome world, only the accent colour survives
             s = np.where(acc, np.minimum(s.astype(np.uint16) * 3 // 2, 255), s // 6).astype(np.uint8)
         else:
-            s = np.where(acc, np.minimum(s.astype(np.uint16) * 3 // 2, 255), np.minimum(s.astype(np.uint16) * 6 // 5, 255)).astype(np.uint8)
+            s = np.where(acc, np.minimum(s.astype(np.uint16) * boost // 8, 255), np.minimum(s.astype(np.uint16) * 6 // 5, 255)).astype(np.uint8)
         img = cv2.cvtColor(cv2.merge([h, s, v]), cv2.COLOR_HSV2BGR)
         return cv2.LUT(img, self.lut)
 

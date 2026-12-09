@@ -1,0 +1,22 @@
+# Status (update + push every time this changes)
+
+Last update: 2026-12-09
+
+## Feedback that stands
+- Liked: 001_pro (v3) — landscape/original frame (shows more of the scene), its colours and its automatic scene choice.
+- Disliked: the 4:5 crop (v4), the first cut-and-paste engine (v1/v2).
+- Wants: transitions, build-up, tracking, effects, intentional story order (show how it ends), Magic Records
+  logo, cover-art + Spotify outro. No anime preferred going forward.
+
+## Delivered
+- 001 Sukuna vs Mahoraga × Montagem Pegadora (Slowed) — out/001-mahoraga/001_pro.mp4 (preferred version)
+- 002 Darcy Oake BGT 2014 (dove illusions) × MONTAGEM BEAST (Unmei dai, Phonk King) — out/002-darcy-beast/002_pro.mp4
+  Hand-picked story (edits/picks/002-darcy-beast.json, times relative to act.mp4 = BGT video from 1:36).
+
+## Pending
+- Waiting for the user's feedback on edit 002.
+- Next idea: a car drift edit to a Magic Speed Garage song (covers the label's "Car" edit type) for the application
+  email; Instagram card-trick reels (pick-a-card / two nines + queen) were suggested by the user for later.
+
+## Inputs
+- Google Drive folder (user's uploads): https://drive.google.com/drive/folders/1ehQN71X9HVhZ7vsT2GQtShk5C1vvAQtb
