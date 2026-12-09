@@ -31,22 +31,27 @@ The user only uploads the clips and song you ask for. You do everything else.
 
 ## 3. Make the edit
 
-Uploads land in `/root/.claude/uploads/<session>/`. Copy them to `inbox/<NNN-slug>/` (song as `song.*`).
+Uploads land in `/root/.claude/uploads/<session>/` (or come from a Drive folder via `gdown`). Copy them to
+`inbox/<NNN-slug>/` (song as `song.*`, cover art as `cover.jpg`). Ask for the cover art + exact title/artists
+(Spotify screenshot) with the song: the outro needs them.
 
 ```
-python3 -m mm.edit --song inbox/<id>/song.mp3 --clips inbox/<id> --style <velocity|anime|phonk> \
-  --length 20 --out out/<id>/<id>_v1.mp4
+python3 -m mm.pro --song inbox/<id>/song.mp3 --clips inbox/<id> --cover inbox/<id>/cover.jpg \
+  --title "<Song>" --artists "<A, B>" --out out/<id>/<id>_pro.mp4 [--range 0 5]
 ```
 
-Options: `--start <s>` to force the song section (default: auto-picks the drop), `--aspect 9:16|16:9|4:5`,
-`--seed N` for a different shot order, `--lyrics` to time sung words, `--trim-end N` to skip end cards.
+What it does: picks the song window so the drop lands ~30% in; build-up (half speed, monochrome with only the
+cover's accent colour, soft flashes) -> drop (hardest shot, flash + zoom + RGB) -> velocity ramps (optical-flow
+slow-mo into motion-blurred speed-up) with zoom/whip/glitch transitions and tracked virtual camera -> Magic
+Records logo slam + corner bug -> cover-art / Spotify outro card. Native source resolution, crf 14.
+Options: `--length`, `--start`, `--aspect 9:16`, `--seed`, `--range a b` (render only part: use for 5 s previews).
 
 ## 4. Check it yourself before showing the user
 
-- The run prints a QA report: `ok` must be true (exact length, no black gaps).
-- Open the `_sheet.jpg` contact sheet and look at it: no subtitles or watermarks, no repeated shot back
-  to back, action shots on the drop, colour grade consistent. If something is off, change the seed, the
-  start or the clips and render again.
+- Preview 5 s around the drop and the outro with `--range` first; the full 20 s render takes ~3 min.
+- Look at a contact sheet (`ffmpeg -i out.mp4 -vf "fps=1.5,scale=384:-1,tile=4x8" -frames:v 1 sheet.jpg`):
+  no subtitles or watermarks, action on the drop, the grade keeps the accent colour, the logo has alpha.
+- Run `blackdetect` for black gaps.
 - Make 2 variants when it is cheap (a different seed or a different song section) and pick the best one.
 
 ## 5. Deliver
