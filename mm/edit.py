@@ -24,6 +24,7 @@ RECIPES = {
     "phonk": dict(grade="eq=contrast=1.3:saturation=0.75:brightness=-0.05,colorbalance=rs=0.06:bs=0.08,vignette=PI/4",
                   ramp=True, punch=0.12, shake=30, flash="black", rgb=12, text=False, drop_grade=None),
 }
+SPLICE_TINT = "format=rgb24,lutrgb=r='40+val*0.5':g='120+val*0.52':b='140+val*0.45'"  # pale cyan, scene texture kept
 SIZES = {"9:16": (1080, 1920), "16:9": (1920, 1080), "4:5": (1080, 1350)}
 
 
@@ -144,24 +145,28 @@ def esc(t):
 
 
 def finish(video, m, words, recipe, W, out):
-    vf = []
+    texts = []
     if recipe["text"] and words:
         for i, (a, b, w) in enumerate(words):
             if a >= m["length"]:
                 continue
             nxt = words[i + 1][0] if i + 1 < len(words) else m["length"]
-            b = min(b + 0.15, nxt - 0.01) - 0.15  # (+0.15 re-added below) never overlap the next word
+            end = min(b + 0.15, nxt - 0.01, m["length"])  # never overlap the next word
             fs = int(min(W * 0.17, W * 0.88 / (0.62 * max(len(w), 1))))  # big, but long words still fit
-            vf.append(f"drawtext=fontfile={FONT}:text='{esc(w.upper())}':fontsize={fs}:fontcolor=white"
-                      f":borderw={fs // 22}:bordercolor=0x1fb5c9:shadowx=0:shadowy={fs // 18}:shadowcolor=black@0.6"
-                      f":x=(w-tw)/2:y=(h-th)/2:enable='between(t,{a:.3f},{min(b + 0.15, m['length']):.3f})'")
+            texts.append(f"drawtext=fontfile={FONT}:text='{esc(w.upper())}':fontsize={fs}:fontcolor=white"
+                         f":x=(w-tw)/2:y=(h-th)/2:enable='between(t,{a:.3f},{end:.3f})'")
     L = m["length"]
     cmd = ["ffmpeg", "-v", "error", "-y", "-i", video, "-ss", f"{m['start']:.3f}", "-t", f"{L:.3f}", "-i", m["path"],
            "-map", "0:v", "-map", "1:a", "-af", f"afade=t=in:d=0.03,afade=t=out:st={L - 0.35:.3f}:d=0.35",
            "-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-r", str(FPS),
            "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", "-shortest", out]
-    if vf:
-        cmd[cmd.index("-map"):cmd.index("-map")] = ["-vf", ",".join(vf)]
+    if texts:
+        # "splice" lyrics: the word is a window showing the same scene in a cyan tint (CapCut Splice look)
+        fc = ("[0:v]split=3[base][tint][m];"
+              f"[tint]{SPLICE_TINT},format=yuva420p[tinted];"
+              "[m]drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill," + ",".join(texts) + ",format=gray[mask];"
+              "[tinted][mask]alphamerge[txt];[base][txt]overlay=format=auto[v]")
+        cmd[cmd.index("-map"):cmd.index("-map") + 2] = ["-filter_complex", fc, "-map", "[v]"]
     subprocess.run(cmd, check=True)
 
 
