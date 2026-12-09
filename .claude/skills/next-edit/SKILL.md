@@ -35,7 +35,7 @@ Uploads land in `/root/.claude/uploads/<session>/` (or come from a Drive folder 
 `inbox/<NNN-slug>/` (song as `song.*`, cover art as `cover.jpg`). Ask for the cover art + exact title/artists
 (Spotify screenshot) with the song: the outro needs them.
 
-**Pick the scenes yourself (story first).** Random "most motion" clips read as cut-and-paste.
+**Scenes.** The automatic v3 casting (hardest colourful hit on the drop, colourful moments, source order) was preferred over a hand-made list; use `--picks` only to fix a specific bad shot or force the ending.
 1. `python3 -m mm.pro ... --plan-only` prints how many build and main shots the song needs.
 2. Make a timestamped sheet of the whole source and look at it:
    `ffmpeg -i SRC -vf "fps=2/3,scale=320:-1,drawtext=fontfile=/usr/share/fonts/opentype/inter/Inter-Bold.otf:text='%{pts\:hms}':x=4:y=4:fontsize=22:fontcolor=yellow:box=1:boxcolor=black,tile=6x10" sheet_%d.jpg`
@@ -55,7 +55,7 @@ What it does: picks the song window so the drop lands ~30% in; build-up (half sp
 cover's accent colour) -> drop (flash + zoom + RGB) -> velocity ramps (optical-flow slow-mo into motion-blurred
 speed-up), zoom/whip/spin/glitch transitions, beat zooms, subject-tracked virtual camera -> last shot held in
 slow-mo -> Magic Records logo slam + corner bug -> cover-art / Spotify outro card.
-Aspect: default `4:5` (1080x1350, fills the IG/TikTok feed); `1:1`, `9:16`, `16:9` or `source`.
+Aspect: default `source` (the user preferred landscape v3 over the 4:5 crop); `4:5`, `1:1`, `9:16`, `16:9` exist.
 `--lyrics` adds invisible lyrics (scene flips colour inside each sung word). `--seed`, `--start`, `--length`.
 
 ## 4. Check it yourself before showing the user

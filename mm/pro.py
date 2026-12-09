@@ -111,11 +111,12 @@ def cast(segs, pool, picks=None):
             idx = [i for i in np.argsort(-score) if i not in used] or [0]
         used.add(idx[0]); return pool[idx[0]]
 
-    calm = sat_n * 1.2 - mot_n
-    b_auto = sorted((best(pos < 0.35, calm) for _ in build), key=lambda p: p["start"])
-    act = mot_n + 0.4 * sat_n
-    edges = np.linspace(0.2, 1.0001, len(main) + 1)
-    m_auto = [best((pos >= lo) & (pos < hi), act) for lo, hi in zip(edges, edges[1:])]
+    # v3 casting (preferred by the user): drop = hardest colourful hit, build = calm colourful moments,
+    # the rest = top-action moments played in source order
+    drop_shot = [best(np.ones(len(pool), bool), mot_n * (0.5 + sat_n))]
+    b_auto = sorted((best(np.ones(len(pool), bool), sat_n * 1.2 - mot_n) for _ in build), key=lambda p: p["start"])
+    rest = [best(np.ones(len(pool), bool), mot_n + 0.4 * sat_n) for _ in range(max(len(main) - 1, 0))]
+    m_auto = drop_shot + sorted(rest, key=lambda p: (p["src"], p["start"]))
     picks = picks or {}
     b_pick = [moment_at(raw, t) for t in picks.get("build", [])]
     m_pick = [moment_at(raw, t) for t in picks.get("main", [])]
@@ -434,8 +435,8 @@ def main():
     ap.add_argument("--song", required=True); ap.add_argument("--clips", nargs="+", required=True)
     ap.add_argument("--cover", required=True); ap.add_argument("--title", required=True); ap.add_argument("--artists", required=True)
     ap.add_argument("--length", type=float, default=18); ap.add_argument("--start", type=float)
-    ap.add_argument("--aspect", choices=["source"] + list(ASPECTS), default="4:5",
-                    help="4:5 / 1:1 fill the phone feed (subject-tracked crop); source keeps the original frame")
+    ap.add_argument("--aspect", choices=["source"] + list(ASPECTS), default="source",
+                    help="source (default, preferred) keeps the original frame; 4:5 / 1:1 / 9:16 crop with subject tracking")
     ap.add_argument("--picks", help='curated shot list JSON {"build": [src_s..], "main": [src_s..]}: story order')
     ap.add_argument("--plan-only", action="store_true", help="print how many build/main shots the song needs and stop")
     ap.add_argument("--lyrics", action="store_true", help="invisible lyrics: each sung word shows the scene in flipped colour")
