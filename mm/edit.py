@@ -24,7 +24,7 @@ RECIPES = {
     "phonk": dict(grade="eq=contrast=1.3:saturation=0.75:brightness=-0.05,colorbalance=rs=0.06:bs=0.08,vignette=PI/4",
                   ramp=True, punch=0.12, shake=30, flash="black", rgb=12, text=False, drop_grade=None),
 }
-SPLICE_TINT = "format=rgb24,lutrgb=r='40+val*0.5':g='120+val*0.52':b='140+val*0.45'"  # pale cyan, scene texture kept
+SPLICE_TINT = "hue=h=180:s=1.6,eq=gamma=1.9:contrast=1.15"  # invisible lyrics: same scene, opposite colour, shadows lifted so dark scenes still read
 SIZES = {"9:16": (1080, 1920), "16:9": (1920, 1080), "4:5": (1080, 1350)}
 
 
