@@ -16,6 +16,7 @@ FONT = "/usr/share/fonts/opentype/inter/Inter-{}.otf"
 LOGO = os.path.join(os.path.dirname(__file__), "..", "assets", "magic_logo.png")
 VIDEO_EXT = (".mp4", ".mov", ".mkv", ".webm", ".m4v")
 OUTRO = 3.4
+ASPECTS = {"4:5": (1080, 1350), "1:1": (1080, 1080), "9:16": (1080, 1920), "16:9": (1920, 1080)}
 
 
 # ------------------------------------------------------------------ music / story
@@ -55,6 +56,7 @@ def storyboard(m, drop):
         kind = "build" if a < drop - 0.05 else ("velocity" if b - a >= 0.42 else "hit")
         on_bar = any(abs((a - beats[0]) / barlen - round((a - beats[0]) / barlen)) < 0.03 for _ in [0]) if beats else False
         segs.append(dict(i=i, t0=a, t1=b, kind=kind, drop=abs(a - drop) < 0.05, bar=on_bar))
+    segs[-1]["kind"] = "end"  # the story's last shot: slow hold, no whip, so the ending lands
     return segs
 
 
@@ -75,42 +77,58 @@ def sub_shots(shots):
     return out
 
 
-def cast(segs, pool):
-    """Build gets calm, colourful character moments; the drop gets the hardest hit; the rest tells the fight in order."""
+def moment_at(raw, t, dur=1.6):
+    """A hand-picked moment starting at source time t (from a curated shot list)."""
+    for sh in raw:
+        if sh["start"] - 0.05 <= t < sh["end"]:
+            tt, mo = np.array(sh["t"]), np.array(sh["motion"])
+            a, b = t - 0.1, min(sh["end"], max(t + dur, t + 0.5))
+            w = (tt >= a) & (tt < b)
+            if w.any():
+                return dict(src=sh["src"], crop=sh.get("crop"), start=a, end=b, t=tt[w], motion=mo[w], picked=True)
+    sh = raw[0]  # shot was filtered out (dark/flat): still honour the pick
+    tt = np.arange(t, t + dur, 1 / 6)
+    return dict(src=sh["src"], crop=sh.get("crop"), start=t, end=t + dur, t=tt, motion=np.zeros(len(tt)), picked=True)
+
+
+def cast(segs, pool, picks=None):
+    """Story casting. Build = calm character moments from the opening of the fight; the main part walks the
+    fight in chronological buckets (best moment per bucket) so it builds and ends with the finish.
+    A curated shot list (picks = {"build": [t..], "main": [t..]}) overrides the automatic choice in order."""
+    raw = pool
     pool = sub_shots(pool)
     mot = np.array([p["peak"] for p in pool]); sat = np.array([p["sat"] for p in pool])
     mot_n = mot / (mot.max() or 1); sat_n = sat / (sat.max() or 1)
     build = [s for s in segs if s["kind"] == "build"]
     main = [s for s in segs if s["kind"] != "build"]
+    t0 = min(p["start"] for p in pool); t1 = max(p["end"] for p in pool)
+    pos = np.array([(p["start"] - t0) / (t1 - t0) for p in pool])
     used = set()
 
-    def take(order, n):
-        got = []
-        for i in order:
-            if i not in used and len(got) < n:
-                used.add(i); got.append(pool[i])
-        return got
+    def best(mask, score):
+        idx = [i for i in np.argsort(-score) if mask[i] and i not in used]
+        if not idx:
+            idx = [i for i in np.argsort(-score) if i not in used] or [0]
+        used.add(idx[0]); return pool[idx[0]]
 
-    drop_shot = take(np.argsort(-(mot_n * (0.5 + sat_n))), 1)
-    calm = np.argsort(-(sat_n * 1.2 - mot_n))
-    b_shots = sorted(take(calm, len(build)), key=lambda p: (p["src"], p["start"]))
-    rest = take(np.argsort(-(mot_n + 0.4 * sat_n)), max(len(main) - 1, 0))
-    rest = sorted(rest, key=lambda p: (p["src"], p["start"]))  # chronological = the fight builds like a story
-    m_shots = drop_shot + rest
-    while len(b_shots) < len(build):
-        b_shots.append(pool[len(b_shots) % len(pool)])
-    while len(m_shots) < len(main):
-        m_shots.append(pool[len(m_shots) % len(pool)])
-    for s, p in zip(build, b_shots):
+    calm = sat_n * 1.2 - mot_n
+    b_auto = sorted((best(pos < 0.35, calm) for _ in build), key=lambda p: p["start"])
+    act = mot_n + 0.4 * sat_n
+    edges = np.linspace(0.2, 1.0001, len(main) + 1)
+    m_auto = [best((pos >= lo) & (pos < hi), act) for lo, hi in zip(edges, edges[1:])]
+    picks = picks or {}
+    b_pick = [moment_at(raw, t) for t in picks.get("build", [])]
+    m_pick = [moment_at(raw, t) for t in picks.get("main", [])]
+    for s, p in zip(build, b_pick + b_auto[len(b_pick):]):
         s["shot"] = p
-    for s, p in zip(main, m_shots):
+    for s, p in zip(main, m_pick + m_auto[len(m_pick):]):
         s["shot"] = p
 
 
 # ------------------------------------------------------------------ speed ramps
 def speed_curve(kind, n):
     u = (np.arange(n) + 0.5) / n
-    if kind == "build":
+    if kind in ("build", "end"):
         return np.full(n, 0.5)
     if kind == "velocity":
         return 0.28 + 2.6 * u ** 2.6  # hold the impact in slow-mo, then whip into the next beat
@@ -164,7 +182,7 @@ def interp(a, b, x):
     return cv2.addWeighted(wa, 1 - x, wb, x, 0)
 
 
-def track(frames):
+def track(frames, follow=0.8):
     """Subject centre per frame: colour-contrast saliency + motion, smoothed like a camera operator."""
     cs, prev = [], None
     for f in frames:
@@ -183,7 +201,7 @@ def track(frames):
     for d in (1, -1):  # forward + backward smoothing = no lag
         for i in range(1, len(cs)) if d == 1 else range(len(cs) - 2, -1, -1):
             cs[i] = cs[i - d] * 0.85 + cs[i] * 0.15
-    return 0.5 + (cs - 0.5) * 0.8  # keep a little bias to centre
+    return 0.5 + (cs - 0.5) * follow  # keep a little bias to centre
 
 
 # ------------------------------------------------------------------ look
@@ -254,7 +272,7 @@ def glitch(img, rnd):
 def transitions(segs, fps):
     """Per-frame extra effects around each cut. Restraint: not every effect on every cut."""
     n = round(segs[-1]["t1"] * fps)
-    fx = {k: np.zeros(n) for k in ("zoom", "zblur", "dx", "hblur", "flash", "rgb", "glitch")}
+    fx = {k: np.zeros(n) for k in ("zoom", "zblur", "dx", "hblur", "flash", "rgb", "glitch", "rot")}
     whip = 1
     for j, s in enumerate(segs[1:], 1):
         c = round(s["t0"] * fps)
@@ -262,13 +280,13 @@ def transitions(segs, fps):
         if s["drop"]:
             kinds = ["flash", "zoom", "rgb"]
         elif s["kind"] == "build":
-            kinds = ["flash_soft"]
+            kinds = ["flash_soft", "zoom_soft"]
         elif s["bar"]:
-            kinds = ["zoom"] if j % 2 else ["whip"]
+            kinds = [["zoom"], ["whip"], ["spin"]][j % 3]
         elif s["kind"] == "hit":
             kinds = ["glitch"]
         else:
-            kinds = ["rgb"] if j % 3 == 0 else []
+            kinds = ["rgb"] if j % 3 == 0 else []  # restraint: plain hard cuts on the beat too
         for kind in kinds:
             for d in range(k3):
                 a, b = c - k3 + d, c + d  # outgoing frame, incoming frame
@@ -276,6 +294,12 @@ def transitions(segs, fps):
                 if kind == "zoom":
                     if 0 <= a < n: fx["zoom"][a] = max(fx["zoom"][a], 0.5 * ko ** 2); fx["zblur"][a] = 0.22 * ko
                     if b < n: fx["zoom"][b] = max(fx["zoom"][b], 0.5 * ki ** 2); fx["zblur"][b] = 0.22 * ki
+                elif kind == "zoom_soft":
+                    if 0 <= a < n: fx["zoom"][a] = max(fx["zoom"][a], 0.15 * ko ** 2); fx["zblur"][a] = max(fx["zblur"][a], 0.08 * ko)
+                    if b < n: fx["zoom"][b] = max(fx["zoom"][b], 0.15 * ki ** 2); fx["zblur"][b] = max(fx["zblur"][b], 0.08 * ki)
+                elif kind == "spin":
+                    if 0 <= a < n: fx["rot"][a] = whip * 25 * ko ** 2; fx["zoom"][a] = max(fx["zoom"][a], 0.25 * ko); fx["zblur"][a] = max(fx["zblur"][a], 0.15 * ko)
+                    if b < n: fx["rot"][b] = -whip * 25 * ki ** 2; fx["zoom"][b] = max(fx["zoom"][b], 0.25 * ki); fx["zblur"][b] = max(fx["zblur"][b], 0.15 * ki)
                 elif kind == "whip":
                     if 0 <= a < n: fx["dx"][a] = -whip * 0.6 * ko ** 2; fx["hblur"][a] = 140 * ko
                     if b < n: fx["dx"][b] = whip * 0.6 * ki ** 2; fx["hblur"][b] = 140 * ki
@@ -285,7 +309,7 @@ def transitions(segs, fps):
                     fx["rgb"][b] = max(fx["rgb"][b], 26 * ki)
                 elif kind == "glitch" and b < n:
                     fx["glitch"][b] = 1; fx["rgb"][b] = max(fx["rgb"][b], 18 * ki)
-            if kind == "whip":
+            if kind in ("whip", "spin"):
                 whip = -whip
     return fx
 
@@ -315,8 +339,8 @@ class Outro:
     def __init__(self, W, H, cover, logo, title, artists, accent_bgr):
         self.W, self.H = W, H
         self.cover = Image.open(cover).convert("RGB")
-        land = W > H
-        self.cs = int(H * 0.72) if land else int(W * 0.7)
+        land = W / H > 1.25  # wide: cover left, text right; square/vertical: stacked
+        self.cs = int(H * 0.72) if land else int(min(W * 0.72, H * 0.36))
         bg = self.cover.resize((max(W, H), max(W, H)), Image.LANCZOS).filter(ImageFilter.GaussianBlur(45))
         bg = bg.crop(((bg.width - W) // 2, (bg.height - H) // 2, (bg.width - W) // 2 + W, (bg.height - H) // 2 + H))
         self.bg = Image.eval(bg, lambda p: int(p * 0.38))
@@ -327,10 +351,10 @@ class Outro:
         acc = tuple(int(c) for c in accent_bgr[::-1])
         ImageDraw.Draw(g).rounded_rectangle((self.cs * 0.25, self.cs * 0.25, self.cs * 1.25, self.cs * 1.25), radius=self.cs // 10, fill=acc + (200,))
         self.halo = g.filter(ImageFilter.GaussianBlur(self.cs // 9))
-        lg = Image.open(logo).convert("RGBA"); ls = int(min(W, H) * 0.16)
+        lg = Image.open(logo).convert("RGBA"); ls = int(min(W, H) * (0.16 if land else 0.1))
         self.logo = lg.resize((ls, ls), Image.LANCZOS)
         self.land, self.title, self.artists, self.acc = land, title.upper(), artists, acc
-        self.sp = spotify_logo(int(min(W, H) * 0.1))
+        self.sp = spotify_logo(int(min(W, H) * (0.1 if land else 0.075)))
 
     def text_img(self, txt, weight, size, maxw, fill):
         f = font(weight, size)
@@ -354,27 +378,34 @@ class Outro:
         bg = self.bg.resize((int(W * z), int(H * z))).crop((int(W * (z - 1) / 2), int(H * (z - 1) / 2), int(W * (z - 1) / 2) + W, int(H * (z - 1) / 2) + H)).convert("RGBA")
         sc = max(ease_back(t / 0.45), 0.02) * (1 + 0.03 * beat_pulse)
         cs = max(4, int(self.cs * sc))
-        cx, cy = (W * 0.29, H * 0.5) if self.land else (W * 0.5, H * 0.4)
+        colx = W * 0.53 if self.land else W * 0.08
+        colw = W * 0.43 if self.land else W * 0.84
+        fs = (H * 0.05, H * 0.12, H * 0.06) if self.land else (W * 0.038, W * 0.085, W * 0.048)
+        texts = [
+            (0.40, self.text_img("NEW RELEASE", "Bold", int(fs[0]), colw, self.acc + (255,))),
+            (0.50, self.text_img(self.title, "Black", int(fs[1]), colw, (255, 255, 255, 255))),
+            (0.62, self.text_img(self.artists, "Medium", int(fs[2]), colw, (220, 220, 220, 255))),
+        ]
+        gap = H * 0.02
+        if self.land:
+            cx, cy = W * 0.29, H * 0.5
+            items, y = [(0.25, self.logo)] + texts, H * 0.17
+        else:  # stack logo / cover / text / pill, centred vertically
+            block = self.logo.height + self.cs + sum(im.height for _, im in texts) + self.sp.height * 1.5 + gap * 8
+            y0 = (H - block) / 2
+            k = min(max((t - 0.25) / 0.3, 0), 1)
+            self.paste(bg, self.logo, (W - self.logo.width) / 2, y0, 1 - (1 - k) ** 3)
+            cx, cy = W * 0.5, y0 + self.logo.height + gap * 2 + self.cs / 2
+            items, y = texts, cy + self.cs / 2 + gap * 2.5
         halo = self.halo.resize((int(self.halo.width * sc), int(self.halo.height * sc)))
         self.paste(bg, halo, cx - halo.width / 2, cy - halo.height / 2, min(1, t / 0.4) * (0.75 + 0.25 * beat_pulse))
         card = self.card.resize((cs, cs)).rotate(-6 * (1 - min(t / 0.45, 1)), expand=True, resample=Image.BICUBIC)
         self.paste(bg, card, cx - card.width / 2, cy - card.height / 2, min(1, t / 0.15))
-        # right column (landscape) or below (portrait)
-        colx = W * 0.53 if self.land else W * 0.1
-        colw = W * 0.43 if self.land else W * 0.8
-        top = H * 0.17 if self.land else H * 0.4 + self.cs * 0.58
-        items = [
-            (0.25, self.logo, 0),
-            (0.40, self.text_img("NEW RELEASE", "Bold", int(H * 0.05 if self.land else W * 0.035), colw, self.acc + (255,)), 0),
-            (0.50, self.text_img(self.title, "Black", int(H * 0.12 if self.land else W * 0.09), colw, (255, 255, 255, 255)), 0),
-            (0.62, self.text_img(self.artists, "Medium", int(H * 0.06 if self.land else W * 0.045), colw, (220, 220, 220, 255)), 0),
-        ]
-        y = top
-        for t0, im, _ in items:
+        for t0, im in items:
             k = min(max((t - t0) / 0.3, 0), 1); e = 1 - (1 - k) ** 3
             x = colx if self.land else (W - im.width) / 2
             self.paste(bg, im, x, y + 40 * (1 - e), e)
-            y += im.height + H * 0.02
+            y += im.height + gap
         # Spotify pill
         k = min(max((t - 0.8) / 0.3, 0), 1); e = 1 - (1 - k) ** 3
         lab = self.text_img("Listen on Spotify", "Bold", int(self.sp.height * 0.55), colw, (255, 255, 255, 255))
@@ -403,7 +434,11 @@ def main():
     ap.add_argument("--song", required=True); ap.add_argument("--clips", nargs="+", required=True)
     ap.add_argument("--cover", required=True); ap.add_argument("--title", required=True); ap.add_argument("--artists", required=True)
     ap.add_argument("--length", type=float, default=18); ap.add_argument("--start", type=float)
-    ap.add_argument("--aspect", choices=["source", "9:16"], default="source")
+    ap.add_argument("--aspect", choices=["source"] + list(ASPECTS), default="4:5",
+                    help="4:5 / 1:1 fill the phone feed (subject-tracked crop); source keeps the original frame")
+    ap.add_argument("--picks", help='curated shot list JSON {"build": [src_s..], "main": [src_s..]}: story order')
+    ap.add_argument("--plan-only", action="store_true", help="print how many build/main shots the song needs and stop")
+    ap.add_argument("--lyrics", action="store_true", help="invisible lyrics: each sung word shows the scene in flipped colour")
     ap.add_argument("--fps", type=int, default=60)
     ap.add_argument("--range", nargs=2, type=float, help="render only this part of the timeline (preview)")
     ap.add_argument("--seed", type=int, default=0); ap.add_argument("--out", required=True)
@@ -421,13 +456,25 @@ def main():
     drop = min(m["beats"], key=lambda b: abs(b - drop)) if m["beats"] else drop
     segs = storyboard(m, drop)
     pool = [s for f in files for s in music.cached(f, "shots4", lambda f=f: shotmod.analyze(f))]
-    cast(segs, pool)
+    if a.plan_only:
+        nb = sum(s["kind"] == "build" for s in segs)
+        print(f"window {start:.2f}s, drop at {drop:.2f}s: {nb} build shots, {len(segs) - nb} main shots (main[0] = drop)")
+        return
+    cast(segs, pool, json.load(open(a.picks)) if a.picks else None)
     sw, sh, sfps = probe(files[0])
     crop = pool[0].get("crop")
     if crop:
         cw, chh = map(int, crop.split("=")[1].split(":")[:2]); sw, sh = cw, chh
-    W, H = (sw - sw % 2, sh - sh % 2) if a.aspect == "source" else (1080, 1920)
-    SW, SH = (W, H) if a.aspect == "source" else (round(1920 * sw / sh) // 2 * 2, 1920)  # decode size
+    W, H = (sw - sw % 2, sh - sh % 2) if a.aspect == "source" else ASPECTS[a.aspect]
+    SW, SH = sw - sw % 2, sh - sh % 2  # decode at native size: one resample only, in the camera warp
+    base = max(W / SW, H / SH)  # source px -> output px for a frame-filling crop
+    narrow = W / H < SW / SH * 0.85  # cropping a lot: follow the subject harder
+    words = []
+    if a.lyrics:
+        words = music.cached(a.song, f"words_{start:.2f}_{a.length}", lambda: music.words(a.song, start, m["length"]))
+        for w, nx in zip(words, words[1:] + [[1e9]]):
+            w[1] = min(w[1], nx[0])  # one word at a time
+    masks = {}
     fps = a.fps
     hue, acc_bgr = accent_of(a.cover)
     look = Look(W, H, hue)
@@ -461,13 +508,15 @@ def main():
             src_t *= (L - 0.1) / span; v = v * (L - 0.1) / span; span = L
         if s["kind"] == "build":
             src_in = shot["start"]
+        elif shot.get("picked"):  # curated: start exactly on the chosen frame
+            src_in = min(shot["start"] + 0.1, shot["end"] - span)
         else:  # put the hardest motion right on the cut
             pk = float(shot["t"][int(np.argmax(shot["motion"]))])
             src_in = min(max(shot["start"], pk - 0.08), shot["end"] - span)
         frames = decode(shot["src"], shot.get("crop"), src_in, span + 2 / sfps, SW, SH, sfps)
         if len(frames) == 0:
             continue
-        centres = track(frames) if (a.aspect != "source" or True) else None
+        centres = track(frames, 0.95 if narrow else 0.8)
         rot_sign = rnd.choice([-1, 1])
         ph = [rnd.uniform(0, 6.28) for _ in range(4)]
         for k in range(n):
@@ -487,22 +536,29 @@ def main():
                 img = frames[i0]
             # --- virtual camera
             cx, cy = centres[min(i0, len(centres) - 1)]
-            if s["kind"] == "build":
+            if s["kind"] in ("build", "end"):
                 zoom = 1.04 + 0.12 * u; rot = 1.2 * rot_sign * u; shake = 3
             else:
                 punch = (0.32 if s["drop"] else 0.14 if s["kind"] == "velocity" else 0.1) * math.exp(-k / (0.12 * fps))
                 zoom = 1.08 + punch; rot = rot_sign * (3.5 if s["drop"] else 1.8) * math.exp(-k / (0.1 * fps))
                 shake = (34 if s["drop"] else 14) * (0.35 + math.exp(-k / (0.15 * fps)))
             zoom *= 1 + fx["zoom"][f]
+            rot += fx["rot"][f]
             tt = f / fps
+            if s["kind"] != "build" and len(beats_all):  # beat zoom: every beat after the drop kicks the camera
+                lb = beats_all[beats_all <= tt + 1e-3]
+                if len(lb) and lb[-1] >= drop - 0.01:
+                    zoom *= 1 + 0.045 * math.exp(-(tt - lb[-1]) * 14)
             dx = shake * (math.sin(tt * 37 + ph[0]) + 0.5 * math.sin(tt * 71 + ph[1])) + fx["dx"][f] * W
             dy = shake * (math.sin(tt * 41 + ph[2]) + 0.5 * math.sin(tt * 67 + ph[3]))
-            scale = H * zoom / SH
+            scale = base * zoom
             hw, hh = W / 2 / scale, H / 2 / scale
             px = min(max(cx * SW, hw), SW - hw); py = min(max(cy * SH, hh), SH - hh)
             M = cv2.getRotationMatrix2D((px, py), rot, scale)
             M[0, 2] += W / 2 + dx - px; M[1, 2] += H / 2 + dy - py
             img = cv2.warpAffine(img, M, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
+            if scale > 1.15:  # upscaled crop: restore line sharpness (anime holds up well)
+                img = cv2.addWeighted(img, 1.6, cv2.GaussianBlur(img, (0, 0), 1.4), -0.6, 0)
             # --- transitions + look
             if fx["zblur"][f] > 0.01: img = zoom_blur(img, fx["zblur"][f])
             if fx["hblur"][f] > 2: img = cv2.blur(img, (int(fx["hblur"][f]) | 1, 1))
@@ -512,6 +568,9 @@ def main():
             if fx["rgb"][f] > 1: img = rgb_split(img, int(fx["rgb"][f]))
             if fx["flash"][f] > 0.01: img = cv2.addWeighted(img, 1 - fx["flash"][f], look.white, fx["flash"][f], 0)
             img = look.finish(img, f)
+            wd = next((w for w in words if w[0] <= tt < w[1]), None)
+            if wd:
+                img = invisible_word(img, wd[2], masks)
             # --- branding: logo slam at the start, small bug in the corner after
             if f < 0.7 * fps:
                 kk = f / (0.7 * fps); size = int(min(W, H) * (0.42 - 0.08 * kk))
@@ -534,6 +593,27 @@ def main():
     json.dump(dict(start=start, drop=drop, length=m["length"], segments=[{k: v for k, v in s.items() if k != "shot"} | {"src_start": s["shot"]["start"]} for s in segs]),
               open(a.out.rsplit(".", 1)[0] + "_plan.json", "w"), indent=1)
     print("done", a.out)
+
+
+def invisible_word(img, word, cache):
+    """Invisible lyrics: no drawn text, the scene inside the letters flips colour at full strength."""
+    H, W = img.shape[:2]
+    if word not in cache:
+        txt = word.upper(); size = int(min(W, H) * 0.3)
+        f = font("Black", size)
+        while f.getlength(txt) > W * 0.86 and size > 30:
+            size -= 6; f = font("Black", size)
+        m = Image.new("L", (W, H), 0)
+        bb = f.getbbox(txt)
+        ImageDraw.Draw(m).text(((W - bb[2] - bb[0]) / 2, (H - bb[3] - bb[1]) / 2), txt, font=f, fill=255)
+        cache[word] = np.array(m) > 127
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    hsv[..., 0] = (hsv[..., 0].astype(np.int16) + 90) % 180
+    hsv[..., 1] = np.minimum(hsv[..., 1].astype(np.uint16) * 8 // 5, 255)
+    flip = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+    flip = cv2.LUT(flip, (255 * (np.arange(256) / 255) ** (1 / 1.9)).astype(np.uint8))  # lift shadows so dark scenes read
+    img[cache[word]] = flip[cache[word]]
+    return img
 
 
 def overlay(img, rgba, x, y, alpha):

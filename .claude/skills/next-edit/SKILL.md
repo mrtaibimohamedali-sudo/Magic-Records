@@ -35,16 +35,28 @@ Uploads land in `/root/.claude/uploads/<session>/` (or come from a Drive folder 
 `inbox/<NNN-slug>/` (song as `song.*`, cover art as `cover.jpg`). Ask for the cover art + exact title/artists
 (Spotify screenshot) with the song: the outro needs them.
 
+**Pick the scenes yourself (story first).** Random "most motion" clips read as cut-and-paste.
+1. `python3 -m mm.pro ... --plan-only` prints how many build and main shots the song needs.
+2. Make a timestamped sheet of the whole source and look at it:
+   `ffmpeg -i SRC -vf "fps=2/3,scale=320:-1,drawtext=fontfile=/usr/share/fonts/opentype/inter/Inter-Bold.otf:text='%{pts\:hms}':x=4:y=4:fontsize=22:fontcolor=yellow:box=1:boxcolor=black,tile=6x10" sheet_%d.jpg`
+3. Write the story: build = the characters / the threat (calm, readable faces); main[0] = the drop = the first
+   big impact; then the fight escalating in source order; then the climax (special move); the LAST main shot is
+   how it ends (winner, aftermath, reaction). Zoom into any doubtful spot (`-ss X -t 6 ... fps=4`) to get the
+   exact frame. Skip dark/blurry frames and end cards.
+4. Save `inbox/<id>/picks.json` = `{"build": [src_s, ...], "main": [src_s, ...]}` (picked shots start exactly
+   on that frame; missing entries are auto-filled in story order).
+
 ```
 python3 -m mm.pro --song inbox/<id>/song.mp3 --clips inbox/<id> --cover inbox/<id>/cover.jpg \
-  --title "<Song>" --artists "<A, B>" --out out/<id>/<id>_pro.mp4 [--range 0 5]
+  --title "<Song>" --artists "<A, B>" --picks inbox/<id>/picks.json --out out/<id>/<id>_pro.mp4 [--range 0 5]
 ```
 
 What it does: picks the song window so the drop lands ~30% in; build-up (half speed, monochrome with only the
-cover's accent colour, soft flashes) -> drop (hardest shot, flash + zoom + RGB) -> velocity ramps (optical-flow
-slow-mo into motion-blurred speed-up) with zoom/whip/glitch transitions and tracked virtual camera -> Magic
-Records logo slam + corner bug -> cover-art / Spotify outro card. Native source resolution, crf 14.
-Options: `--length`, `--start`, `--aspect 9:16`, `--seed`, `--range a b` (render only part: use for 5 s previews).
+cover's accent colour) -> drop (flash + zoom + RGB) -> velocity ramps (optical-flow slow-mo into motion-blurred
+speed-up), zoom/whip/spin/glitch transitions, beat zooms, subject-tracked virtual camera -> last shot held in
+slow-mo -> Magic Records logo slam + corner bug -> cover-art / Spotify outro card.
+Aspect: default `4:5` (1080x1350, fills the IG/TikTok feed); `1:1`, `9:16`, `16:9` or `source`.
+`--lyrics` adds invisible lyrics (scene flips colour inside each sung word). `--seed`, `--start`, `--length`.
 
 ## 4. Check it yourself before showing the user
 
