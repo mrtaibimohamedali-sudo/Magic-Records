@@ -31,18 +31,20 @@ def pick_window(song, length):
     return float(max(start, 0.0)), float(drop - start)
 
 
-def storyboard(m, drop):
-    """Cuts: every 2 beats in the build, every beat after the drop, plus hard hits at the peak."""
+def storyboard(m, drop, style="velocity"):
+    """velocity: cuts every 2 beats in the build, every beat after the drop, plus hard hits at the peak.
+    clean (real footage, tricks, stories): every 4 beats in the build, every 2 after, so each action reads."""
     beats = m["beats"]
+    bi = int(np.argmin([abs(b - drop) for b in beats])) if beats else 0
+    pre, post = (4, 2) if style == "clean" else (2, 1)
     pts = {0.0}
     for i, b in enumerate(beats):
-        if b < drop - 0.05:
-            if i % 2 == 0:
-                pts.add(b)
-        else:
+        if (i - bi) % (pre if b < drop - 0.05 else post) == 0:
             pts.add(b)
     pts.add(drop)
-    for t, s in m["onsets"]:
+    if style == "clean" and bi + 2 < len(beats):
+        pts.discard(beats[bi + 2])  # the reveal gets 4 beats: the whole trick, in slow-mo
+    for t, s in m["onsets"] if style == "velocity" else []:
         if t > drop and s > 0.6 and music.energy_at(m, t) > 0.75:
             pts.add(t)
     cuts = []
@@ -50,13 +52,18 @@ def storyboard(m, drop):
         if p < m["length"] - 0.2 and (not cuts or p - cuts[-1] >= 0.2):
             cuts.append(p)
     cuts.append(m["length"])
+    if style == "clean" and len(cuts) > 3 and cuts[-1] - cuts[-2] < 0.75 * (cuts[-2] - cuts[-3]):
+        del cuts[-2]  # no stub shot at the end: the ending gets a full phrase
     barlen = 4 * 60 / max(m["tempo"], 1)
     segs = []
     for i, (a, b) in enumerate(zip(cuts, cuts[1:])):
-        kind = "build" if a < drop - 0.05 else ("velocity" if b - a >= 0.42 else "hit")
+        kind = "build" if a < drop - 0.05 else ("main" if style == "clean" else "velocity" if b - a >= 0.42 else "hit")
         on_bar = any(abs((a - beats[0]) / barlen - round((a - beats[0]) / barlen)) < 0.03 for _ in [0]) if beats else False
         segs.append(dict(i=i, t0=a, t1=b, kind=kind, drop=abs(a - drop) < 0.05, bar=on_bar))
     segs[-1]["kind"] = "end"  # the story's last shot: slow hold, no whip, so the ending lands
+    for sg in segs:
+        if style == "clean" and sg["drop"]:
+            sg["kind"] = "reveal"  # the drop shows the reveal in gentle slow-mo, readable
     return segs
 
 
@@ -80,7 +87,7 @@ def sub_shots(shots):
 def moment_at(raw, t, dur=1.6):
     """A hand-picked moment starting at source time t (from a curated shot list)."""
     for sh in raw:
-        if sh["start"] - 0.05 <= t < sh["end"]:
+        if sh["start"] - 0.05 <= t < sh["end"] - 0.3:  # a pick right at a cut belongs to the next shot
             tt, mo = np.array(sh["t"]), np.array(sh["motion"])
             a, b = t - 0.1, min(sh["end"], max(t + dur, t + 0.5))
             w = (tt >= a) & (tt < b)
@@ -136,6 +143,8 @@ def speed_curve(kind, n):
         return np.full(n, 0.5)
     if kind == "velocity":
         return 0.28 + 2.6 * u ** 2.6  # hold the impact in slow-mo, then whip into the next beat
+    if kind == "reveal":
+        return np.full(n, 0.7)
     return np.full(n, 1.0)
 
 
@@ -277,15 +286,18 @@ def glitch(img, rnd):
 
 
 # ------------------------------------------------------------------ transitions plan
-def transitions(segs, fps):
-    """Per-frame extra effects around each cut. Restraint: not every effect on every cut."""
+def transitions(segs, fps, style="velocity"):
+    """Per-frame extra effects around each cut. Restraint: not every effect on every cut.
+    clean: only a soft zoom around each cut (the crossfade itself is done in the render loop)."""
     n = round(segs[-1]["t1"] * fps)
     fx = {k: np.zeros(n) for k in ("zoom", "zblur", "dx", "hblur", "flash", "rgb", "glitch", "rot")}
     whip = 1
     for j, s in enumerate(segs[1:], 1):
         c = round(s["t0"] * fps)
         k3 = max(2, round(0.1 * fps))
-        if s["drop"]:
+        if style == "clean":
+            kinds = ["flash_soft", "zoom_soft"] if s["drop"] else ["zoom_soft"]
+        elif s["drop"]:
             kinds = ["flash", "zoom", "rgb"]
         elif s["kind"] == "build":
             kinds = ["flash_soft", "zoom_soft"]
@@ -445,6 +457,8 @@ def main():
     ap.add_argument("--aspect", choices=["source"] + list(ASPECTS), default="source",
                     help="source (default, preferred) keeps the original frame; 4:5 / 1:1 / 9:16 crop with subject tracking")
     ap.add_argument("--picks", help='curated shot list JSON {"build": [src_s..], "main": [src_s..]}: story order')
+    ap.add_argument("--style", choices=["velocity", "clean"], default="velocity",
+                    help="velocity: fast anime/action cuts + hard transitions; clean: 2-beat shots, real speed, crossfades (tricks, real footage)")
     ap.add_argument("--plan-only", action="store_true", help="print how many build/main shots the song needs and stop")
     ap.add_argument("--lyrics", action="store_true", help="invisible lyrics: each sung word shows the scene in flipped colour")
     ap.add_argument("--fps", type=int, default=60)
@@ -462,7 +476,7 @@ def main():
         start, drop = a.start, a.length * 0.3
     m = music.analyze(a.song, a.length, start)
     drop = min(m["beats"], key=lambda b: abs(b - drop)) if m["beats"] else drop
-    segs = storyboard(m, drop)
+    segs = storyboard(m, drop, a.style)
     pool = [s for f in files for s in music.cached(f, "shots4", lambda f=f: shotmod.analyze(f))]
     if a.plan_only:
         nb = sum(s["kind"] == "build" for s in segs)
@@ -486,7 +500,9 @@ def main():
     fps = a.fps
     hue, acc_bgr = accent_of(a.cover)
     look = Look(W, H, hue)
-    fx = transitions(segs, fps)
+    fx = transitions(segs, fps, a.style)
+    clean = a.style == "clean"
+    XF = round(0.22 * fps) if clean else 0  # crossfade length
     logo = cv2.imread(LOGO, cv2.IMREAD_UNCHANGED)
     outro = Outro(W, H, a.cover, LOGO, a.title, a.artists, acc_bgr)
     body_n = round(m["length"] * fps)
@@ -502,12 +518,17 @@ def main():
     lg_h = int(min(W, H) * 0.09)
     small_logo = cv2.resize(logo, (lg_h, lg_h), interpolation=cv2.INTER_AREA)
     beats_all = np.array(m["beats"])
-    for s in segs:
+    prev_tail = []
+    for si, s in enumerate(segs):
         n0, n1 = round(s["t0"] * fps), round(s["t1"] * fps)
         if n1 <= r0 or n0 >= r1:
+            prev_tail = []
             continue
         n = n1 - n0
+        nxt = segs[si + 1] if si + 1 < len(segs) else None
+        xf = XF if nxt and not nxt["drop"] else 0  # the drop stays a hard cut on the beat
         v = speed_curve(s["kind"], n)
+        v = np.concatenate([v, np.full(xf, v[-1])])  # keep playing under the next shot's crossfade
         src_t = np.concatenate([[0], np.cumsum(v)])[:-1] / fps  # source seconds from in-point
         span = src_t[-1] + v[-1] / fps + 0.1
         shot = s["shot"]
@@ -517,7 +538,7 @@ def main():
         if s["kind"] == "build":
             src_in = shot["start"]
         elif shot.get("picked"):  # curated: start exactly on the chosen frame
-            src_in = min(shot["start"] + 0.1, shot["end"] - span)
+            src_in = max(shot["start"], min(shot["start"] + 0.1, shot["end"] - span))
         else:  # put the hardest motion right on the cut
             pk = float(shot["t"][int(np.argmax(shot["motion"]))])
             src_in = min(max(shot["start"], pk - 0.08), shot["end"] - span)
@@ -527,7 +548,8 @@ def main():
         centres = track(frames, 0.95 if narrow else 0.8)
         rot_sign = rnd.choice([-1, 1])
         ph = [rnd.uniform(0, 6.28) for _ in range(4)]
-        for k in range(n):
+        tail = []
+        for k in range(n + xf):
             f = n0 + k
             if f < r0 or f >= r1:
                 continue
@@ -545,7 +567,10 @@ def main():
             # --- virtual camera
             cx, cy = centres[min(i0, len(centres) - 1)]
             if s["kind"] in ("build", "end"):
-                zoom = 1.04 + 0.12 * u; rot = 1.2 * rot_sign * u; shake = 3
+                zoom = 1.04 + 0.12 * u; rot = (0 if clean else 1.2) * rot_sign * u; shake = 0 if clean else 3
+            elif clean:  # steady camera: the viewer must see the trick
+                zoom = 1.04 + 0.05 * u + (0.1 * math.exp(-k / (0.25 * fps)) if s["drop"] else 0)
+                rot = 0; shake = 4 * math.exp(-k / (0.2 * fps)) if s["drop"] else 0
             else:
                 punch = (0.32 if s["drop"] else 0.14 if s["kind"] == "velocity" else 0.1) * math.exp(-k / (0.12 * fps))
                 zoom = 1.08 + punch; rot = rot_sign * (3.5 if s["drop"] else 1.8) * math.exp(-k / (0.1 * fps))
@@ -556,7 +581,7 @@ def main():
             if s["kind"] != "build" and len(beats_all):  # beat zoom: every beat after the drop kicks the camera
                 lb = beats_all[beats_all <= tt + 1e-3]
                 if len(lb) and lb[-1] >= drop - 0.01:
-                    zoom *= 1 + 0.045 * math.exp(-(tt - lb[-1]) * 14)
+                    zoom *= 1 + (0.012 if clean else 0.045) * math.exp(-(tt - lb[-1]) * 14)
             dx = shake * (math.sin(tt * 37 + ph[0]) + 0.5 * math.sin(tt * 71 + ph[1])) + fx["dx"][f] * W
             dy = shake * (math.sin(tt * 41 + ph[2]) + 0.5 * math.sin(tt * 67 + ph[3]))
             scale = base * zoom
@@ -571,10 +596,17 @@ def main():
             if fx["zblur"][f] > 0.01: img = zoom_blur(img, fx["zblur"][f])
             if fx["hblur"][f] > 2: img = cv2.blur(img, (int(fx["hblur"][f]) | 1, 1))
             img = look.grade(img, "build" if s["kind"] == "build" else "main")
+            if k >= n:  # tail: shown under the next shot's crossfade, graded as this shot
+                img = look.glow(img, 0.5 if s["kind"] == "build" else 0.8)
+                tail.append(img)
+                continue
             img = look.glow(img, 0.5 if s["kind"] == "build" else 0.8)
             if fx["glitch"][f]: img = glitch(img, rnd)
             if fx["rgb"][f] > 1: img = rgb_split(img, int(fx["rgb"][f]))
             if fx["flash"][f] > 0.01: img = cv2.addWeighted(img, 1 - fx["flash"][f], look.white, fx["flash"][f], 0)
+            if k < len(prev_tail):  # smooth crossfade from the previous shot
+                al = (k + 1) / (len(prev_tail) + 1); al = al * al * (3 - 2 * al)
+                img = cv2.addWeighted(prev_tail[k], 1 - al, img, al, 0)
             img = look.finish(img, f)
             wd = next((w for w in words if w[0] <= tt < w[1]), None)
             if wd:
@@ -588,6 +620,7 @@ def main():
             else:
                 img = overlay(img, small_logo, W - lg_h - int(min(W, H) * 0.04), int(min(W, H) * 0.04), 0.85)
             enc.stdin.write(img.tobytes())
+        prev_tail = tail
     for f in range(max(body_n, r0), min(total_n, r1)):
         t = (f - body_n) / fps
         bt = start + m["length"] + t - start  # pulse with the song's beat grid continuing past the body

@@ -13,8 +13,12 @@ Last update: 2026-12-09
 - 002 Darcy Oake BGT 2014 (dove illusions) × MONTAGEM BEAST (Unmei dai, Phonk King) — out/002-darcy-beast/002_pro.mp4
   Hand-picked story (edits/picks/002-darcy-beast.json, times relative to act.mp4 = BGT video from 1:36).
 
+- 002 v1 (velocity style) feedback: "disturbing for the eye": transitions too harsh, cuts too fast/in bad places,
+  the trick not readable. -> new `--style clean` (2-beat shots at real speed, crossfade-zooms, steady camera,
+  4-beat slow-mo reveal on the drop). Use clean for tricks / real footage / stories; velocity for anime action.
+
 ## Pending
-- Waiting for the user's feedback on edit 002.
+- Waiting for the user's feedback on edit 002 v2: out/002-darcy-beast/002_clean.mp4 (`--style clean`).
 - Next idea: a car drift edit to a Magic Speed Garage song (covers the label's "Car" edit type) for the application
   email; Instagram card-trick reels (pick-a-card / two nines + queen) were suggested by the user for later.
 

@@ -56,6 +56,10 @@ cover's accent colour) -> drop (flash + zoom + RGB) -> velocity ramps (optical-f
 speed-up), zoom/whip/spin/glitch transitions, beat zooms, subject-tracked virtual camera -> last shot held in
 slow-mo -> Magic Records logo slam + corner bug -> cover-art / Spotify outro card.
 Aspect: default `source` (the user preferred landscape v3 over the 4:5 crop); `4:5`, `1:1`, `9:16`, `16:9` exist.
+`--style clean` for real footage / tricks / anything the viewer must follow (2-beat shots at real speed, smooth
+crossfade-zooms, steady camera, 4-beat slow-mo reveal on the drop): pick each shot to START just before the
+move and END after it (check at 2-4 fps with timestamps; a pick right at a cut snaps to the next shot).
+`--style velocity` (default) = fast anime/action cuts with hard transitions.
 `--lyrics` adds invisible lyrics (scene flips colour inside each sung word). `--seed`, `--start`, `--length`.
 
 ## 4. Check it yourself before showing the user
