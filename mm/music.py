@@ -62,18 +62,18 @@ def words(path, start, length, model="small"):
     """Sung-word timestamps for lyric edits (relative to window start)."""
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")  # plain HTTPS download, works through the proxy
     from faster_whisper import WhisperModel
-    import subprocess, tempfile
-    with tempfile.NamedTemporaryFile(suffix=".wav") as f:
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(start), "-t", str(length), "-i", path,
-                        "-ac", "1", "-ar", "16000", f.name], check=True)
-        segs, _ = WhisperModel(model, device="cpu", compute_type="int8").transcribe(
-            f.name, word_timestamps=True, vad_filter=False)
-        out = []
-        for s in segs:
-            for w in s.words or []:
-                t = w.word.strip().strip(",.!?¿¡\"")
-                if t:
-                    out.append([float(w.start), float(w.end), t])
+    import subprocess
+    # pass raw samples: avoids faster-whisper's own file decoder (PyAV version clashes)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(start), "-t", str(length), "-i", path,
+                          "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], capture_output=True, check=True).stdout
+    segs, _ = WhisperModel(model, device="cpu", compute_type="int8").transcribe(
+        np.frombuffer(raw, dtype=np.float32).copy(), word_timestamps=True, vad_filter=False)
+    out = []
+    for s in segs:
+        for w in s.words or []:
+            t = w.word.strip().strip(",.!?¿¡\"")
+            if t:
+                out.append([float(w.start), float(w.end), t])
     return out
 
 

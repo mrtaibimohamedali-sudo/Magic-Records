@@ -80,7 +80,7 @@ def plan(m, shots, recipe, words=None, seed=0):
             cands = np.arange(shot["start"], shot["end"] - need, 1 / 6) if shot["end"] - need > shot["start"] else [shot["start"]]
             score = [mo[(t >= c) & (t < c + need)].mean() if ((t >= c) & (t < c + need)).any() else 0 for c in cands]
             src_in = float(cands[int(np.argmax(score) if e > 0.5 else np.argmin(score))])
-        segs.append(dict(t0=a, t1=b, src=shot["src"], src_in=src_in, src_len=need, energy=e,
+        segs.append(dict(t0=a, t1=b, src=shot["src"], crop=shot.get("crop"), src_in=src_in, src_len=need, energy=e,
                          big=bool(big), ramp=bool(ramp), drop=e > 0.7))
     return segs
 
@@ -92,7 +92,7 @@ def seg_filter(s, recipe, W, H, nframes):
     S = recipe["shake"] * (1.5 if s["drop"] else 0.6)
     Z0 = 1.0 + (0.06 if S else 0.0)
     pf = 8  # punch decays over ~0.27 s
-    f = [f"setpts=(PTS-STARTPTS)/{speed:.4f}", f"fps={FPS}",
+    f = ([s["crop"]] if s.get("crop") else []) + [f"setpts=(PTS-STARTPTS)/{speed:.4f}", f"fps={FPS}",
          f"crop='min(iw,ih*{W}/{H})':'min(ih,iw*{H}/{W})'", f"scale={W}:{H}:flags=lanczos", "setsar=1",
          "tpad=stop_mode=clone:stop_duration=3",
          f"zoompan=z='{Z0}+{P}*max(0,1-on/{pf})'"
@@ -146,10 +146,12 @@ def esc(t):
 def finish(video, m, words, recipe, W, out):
     vf = []
     if recipe["text"] and words:
-        fs = int(W * 0.13)
-        for a, b, w in words:
+        for i, (a, b, w) in enumerate(words):
             if a >= m["length"]:
                 continue
+            nxt = words[i + 1][0] if i + 1 < len(words) else m["length"]
+            b = min(b + 0.15, nxt - 0.01) - 0.15  # (+0.15 re-added below) never overlap the next word
+            fs = int(min(W * 0.17, W * 0.88 / (0.62 * max(len(w), 1))))  # big, but long words still fit
             vf.append(f"drawtext=fontfile={FONT}:text='{esc(w.upper())}':fontsize={fs}:fontcolor=white"
                       f":borderw={fs // 22}:bordercolor=0x1fb5c9:shadowx=0:shadowy={fs // 18}:shadowcolor=black@0.6"
                       f":x=(w-tw)/2:y=(h-th)/2:enable='between(t,{a:.3f},{min(b + 0.15, m['length']):.3f})'")
@@ -205,7 +207,7 @@ def main():
         print("timing sung words...")
         words = music.cached(a.song, f"words{m['start']:.2f}_{m['length']:.2f}", lambda: music.words(a.song, m["start"], m["length"]))
     print(f"analysing {len(files)} clips...")
-    shots = [s for f in files for s in music.cached(f, f"shots{a.trim_end}", lambda f=f: shotmod.analyze(f, a.trim_end))]
+    shots = [s for f in files for s in music.cached(f, f"shots2_{a.trim_end}", lambda f=f: shotmod.analyze(f, a.trim_end))]
     if not shots:
         raise SystemExit("no usable shots found")
     segs = plan(m, shots, recipe, words, a.seed)
