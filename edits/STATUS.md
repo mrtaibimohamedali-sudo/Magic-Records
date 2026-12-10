@@ -17,8 +17,15 @@ Last update: 2026-12-09
   the trick not readable. -> new `--style clean` (2-beat shots at real speed, crossfade-zooms, steady camera,
   4-beat slow-mo reveal on the drop). Use clean for tricks / real footage / stories; velocity for anime action.
 
+- 002 v2 (clean) feedback 2026-12-10: "so bad". The user also says the anime edit is too old a topic:
+  application edits must ride CURRENT trends. Direction: cars.
+
 ## Pending
-- Waiting for the user's feedback on edit 002 v2: out/002-darcy-beast/002_clean.mp4 (`--style clean`).
+- Edit 003 (application edit): Ford GT41 hypercar (revealed 2026-11-26, Ford vs Ferrari / Le Mans comeback,
+  Zack Snyder film voiced by Matt Damon) x KICKSTXP - SLIDER (Magic Phonk). Asked the user to put in Drive:
+  1) Ford Racing "Hyper Trip | Go Like Hell" https://www.youtube.com/watch?v=0gyCYvhtHSI (1080p or 4K)
+  2) Ford Authority "Ford GT41 Hypercar FULLY REVEALED" https://www.youtube.com/watch?v=Um9jvqR24Fs (extra close-ups)
+  3) SLIDER mp3 + Spotify screenshot (cover/title/artists).
 - Next idea: a car drift edit to a Magic Speed Garage song (covers the label's "Car" edit type) for the application
   email; Instagram card-trick reels (pick-a-card / two nines + queen) were suggested by the user for later.
 
